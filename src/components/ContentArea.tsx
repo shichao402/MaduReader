@@ -12,6 +12,7 @@ import ExportDialog from './ExportDialog'
 import MediaLightbox from './MediaLightbox'
 import ExternalChangeBanner from './ExternalChangeBanner'
 import SelectionContextMenu from './SelectionContextMenu'
+import UpdateReadyButton from './UpdateReadyButton'
 import { cn } from '../lib/utils'
 import { openUserPaths } from '../lib/openPaths'
 import { attachReadingColumn, type ReadingColumnController } from '../lib/readingColumn'
@@ -435,6 +436,7 @@ export default function ContentArea({
           幻灯片
         </button>
         <div className="flex-1" />
+        <UpdateReadyButton onOpenSettings={onOpenSettings} />
         <button
           className={toolBtn}
           onClick={() => getSettingsStore().toggleTheme()}

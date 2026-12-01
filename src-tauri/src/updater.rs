@@ -573,7 +573,7 @@ pub async fn apply(app: AppHandle) -> UpdateView {
 }
 
 /// 启动后先汇报上次更新会话结果，再按间隔做非强制检查（引擎负责节流）；
-/// 有新版本时在后台自动下载，安装由用户在设置页点击触发。
+/// 有新版本时在后台自动下载，下载完成后由用户在主界面工具栏「重启更新」或设置页点击安装。
 pub fn start(app: &AppHandle) {
     if !state(app).snapshot().enabled {
         return;

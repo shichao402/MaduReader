@@ -80,6 +80,12 @@ export function progressPercent(p: UpdateProgress | null): number | null {
   return Math.min(100, Math.round((p.received / p.total) * 100))
 }
 
+/** 更新包已下载待安装（或正在安装）：主界面据此显示「重启更新」入口 */
+export function readyToInstall(view: UpdateView | null): boolean {
+  if (!view?.enabled || !view.available) return false
+  return view.phase === 'downloaded' || view.phase === 'applying'
+}
+
 /** 状态的一行可读文案 */
 export function describeUpdate(view: UpdateView): string {
   const v = view.available?.version
