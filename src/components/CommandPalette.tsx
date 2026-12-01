@@ -18,6 +18,8 @@ import {
   RotateCcw,
   Sun,
   Moon,
+  ArrowLeftRight,
+  RefreshCw,
   type LucideIcon,
 } from 'lucide-react'
 import { useStores } from '../hooks/useStores'
@@ -64,10 +66,12 @@ export default function CommandPalette({
   open,
   onOpenChange,
   onToggleSidebar,
+  onTogglePosition,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   onToggleSidebar: () => void
+  onTogglePosition: () => void
 }) {
   const { tabStore, settingsStore } = useStores()
   const [query, setQuery] = useState('')
@@ -180,6 +184,22 @@ export default function CommandPalette({
         action: onToggleSidebar,
       },
       {
+        id: 'cmd:sidebar-position',
+        section: '命令',
+        label: '切换侧边栏位置（左 / 右）',
+        kbd: 'Ctrl Shift B',
+        icon: ArrowLeftRight,
+        action: onTogglePosition,
+      },
+      {
+        id: 'cmd:refresh-tree',
+        section: '命令',
+        label: '刷新文件树',
+        kbd: 'Ctrl Shift E',
+        icon: RefreshCw,
+        action: () => void tabStore.refreshFileTree(),
+      },
+      {
         id: 'cmd:settings',
         section: '命令',
         label: '打开设置',
@@ -196,6 +216,7 @@ export default function CommandPalette({
     tabStore,
     settingsStore,
     onToggleSidebar,
+    onTogglePosition,
   ])
 
   const q = query.trim().toLowerCase()

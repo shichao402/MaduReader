@@ -2,26 +2,27 @@ import { cn } from '../lib/utils'
 
 export default function SidebarIconBar({
   sidebarPosition,
-  isDark,
   activeView,
+  collapsed,
   onSetView,
-  onToggleTheme,
-  onRefreshTree,
-  onExpand,
+  onToggleCollapse,
 }: {
   sidebarPosition: 'left' | 'right'
-  isDark: boolean
   activeView: 'tree' | 'outline'
+  collapsed: boolean
   onSetView: (view: 'tree' | 'outline') => void
-  onToggleTheme: () => void
-  onRefreshTree: () => void
-  onExpand: () => void
+  onToggleCollapse: () => void
 }) {
   const btnActive =
     'w-9 h-9 flex items-center justify-center rounded-md bg-transparent border-none text-[color:var(--color-primary)] hover:bg-[color:var(--color-sidebar-hover)] transition-colors'
 
   const btn =
     'w-9 h-9 flex items-center justify-center rounded-md bg-transparent border-none text-[color:var(--color-text-secondary)] hover:bg-[color:var(--color-sidebar-hover)] hover:text-[color:var(--color-text-primary)] transition-colors'
+
+  // 收起态：箭头指向即将展开的侧栏方向；展开态：箭头指向折叠方向。
+  const CollapseIcon = collapsed
+    ? sidebarPosition === 'left' ? ChevronRightIcon : ChevronLeftIcon
+    : sidebarPosition === 'left' ? ChevronLeftIcon : ChevronRightIcon
 
   return (
     <div
@@ -46,14 +47,12 @@ export default function SidebarIconBar({
       >
         <OutlineIcon />
       </button>
-      <button className={btn} title="切换主题" onClick={onToggleTheme}>
-        {isDark ? <SunIcon /> : <MoonIcon />}
-      </button>
-      <button className={btn} title="刷新文件树" onClick={onRefreshTree}>
-        <RefreshIcon />
-      </button>
-      <button className={cn(btn, 'mt-auto')} title="展开侧边栏" onClick={onExpand}>
-        {sidebarPosition === 'left' ? <ChevronLeftIcon /> : <ChevronRightIcon />}
+      <button
+        className={cn(btn, 'mt-auto')}
+        title={collapsed ? '展开侧边栏' : '折叠侧边栏'}
+        onClick={onToggleCollapse}
+      >
+        <CollapseIcon />
       </button>
     </div>
   )
@@ -72,28 +71,6 @@ function OutlineIcon() {
       <path d="M4 6h10M4 12h16M4 18h10" />
       <circle cx="19" cy="6" r="1.5" fill="currentColor" stroke="none" />
       <circle cx="19" cy="18" r="1.5" fill="currentColor" stroke="none" />
-    </svg>
-  )
-}
-function SunIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.3 11.3 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
-    </svg>
-  )
-}
-function MoonIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
-    </svg>
-  )
-}
-function RefreshIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6" />
     </svg>
   )
 }

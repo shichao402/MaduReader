@@ -1,12 +1,4 @@
 import { useState, type CSSProperties } from 'react'
-import {
-  PanelLeftClose,
-  PanelLeftOpen,
-  ArrowLeftRight,
-  RefreshCw,
-  Folder,
-  ListTree,
-} from 'lucide-react'
 import { cn } from '../lib/utils'
 import FileTree, { type FileNode } from './FileTree'
 import OpenFilesGroup, { type Tab } from './OpenFilesGroup'
@@ -53,10 +45,6 @@ interface SidebarProps {
   sidebarPosition: 'left' | 'right'
   sidebarWidth: number
   onSidebarWidthChange: (width: number) => void
-  onViewChange: (view: SidebarView) => void
-  onCollapse: () => void
-  onTogglePosition: () => void
-  onRefreshTree: () => void
   onOpenFile: (path: string) => void
   onToggleNode: (path: string) => void
   onCloseTab: (id: string) => void
@@ -197,21 +185,12 @@ export default function Sidebar({
   sidebarPosition,
   sidebarWidth,
   onSidebarWidthChange,
-  onViewChange,
-  onCollapse,
-  onTogglePosition,
-  onRefreshTree,
   onOpenFile,
   onToggleNode,
   onCloseTab,
   onSetActiveTab,
 }: SidebarProps) {
   const width = sidebarWidth
-
-  const segments: { key: SidebarView; label: string; icon: typeof Folder }[] = [
-    { key: 'tree', label: '目录', icon: Folder },
-    { key: 'outline', label: '大纲', icon: ListTree },
-  ]
 
   return (
     <div
@@ -222,56 +201,14 @@ export default function Sidebar({
         borderLeftWidth: sidebarPosition === 'right' ? 1 : 0,
       }}
     >
-      {/* 头部 */}
-      <div className="flex items-center justify-between px-2 py-2.5 border-b border-[color:var(--color-border-base)] bg-[color:var(--color-sidebar-header)]">
-        <div className="flex items-center gap-2 min-w-0">
-          <button
-            className="icon-btn-28"
-            onClick={onCollapse}
-            title="折叠侧边栏"
-          >
-            {sidebarPosition === 'left' ? (
-              <PanelLeftClose size={15} />
-            ) : (
-              <PanelLeftOpen size={15} />
-            )}
-          </button>
-          <span className="text-sm font-semibold text-[color:var(--color-text-primary)] truncate">
-            Ma读
-          </span>
-        </div>
-        <div className="flex gap-1">
-          <button className="icon-btn-28" onClick={onTogglePosition} title="切换侧边栏位置">
-            <ArrowLeftRight size={14} />
-          </button>
-          <button className="icon-btn-28" onClick={onRefreshTree} title="刷新">
-            <RefreshCw size={14} />
-          </button>
-        </div>
+      {/* 头部：只保留标题；折叠由常驻图标栏承担，切换位置 / 刷新移到命令面板 */}
+      <div className="flex items-center px-3 py-2.5 border-b border-[color:var(--color-border-base)] bg-[color:var(--color-sidebar-header)]">
+        <span className="text-sm font-semibold text-[color:var(--color-text-primary)] truncate">
+          Ma读
+        </span>
       </div>
 
-      {/* 视图切换 — 分段控件 */}
-      <div className="p-2 border-b border-[color:var(--color-border-base)]">
-        <div className="flex p-0.5 rounded-lg bg-[color:var(--color-bg-tertiary)]">
-          {segments.map(({ key, label, icon: Icon }) => (
-            <button
-              key={key}
-              className={cn(
-                'flex-1 flex items-center justify-center gap-1 py-1.5 rounded-md text-[12px] transition-all',
-                view === key
-                  ? 'bg-[color:var(--color-sidebar)] shadow-sm font-medium text-[color:var(--color-text-primary)]'
-                  : 'text-[color:var(--color-text-secondary)] hover:text-[color:var(--color-text-primary)]',
-              )}
-              onClick={() => onViewChange(key)}
-            >
-              <Icon size={13} />
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* 视图内容 */}
+      {/* 视图内容：目录 / 大纲由常驻图标栏切换，这里不再重复放横排页签 */}
       <FileContextMenu
         className="flex-1 overflow-y-auto overflow-x-hidden"
         workingDirectory={workingDirectory}

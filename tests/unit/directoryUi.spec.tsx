@@ -20,8 +20,7 @@ function sidebar(directoryError: string | null, view: 'tree' | 'outline' = 'tree
   return renderToStaticMarkup(createElement(Sidebar, {
     view, fileTree: [], tabs: [tab], activeTabId: 'keep', workingDirectory: '/notes',
     activePath: tab.path, directoryError, sidebarPosition: 'left', sidebarWidth: 280,
-    onSidebarWidthChange: noop, onViewChange: noop, onCollapse: noop, onTogglePosition: noop,
-    onRefreshTree: noop, onOpenFile: noop, onToggleNode: noop, onCloseTab: noop, onSetActiveTab: noop,
+    onSidebarWidthChange: noop, onOpenFile: noop, onToggleNode: noop, onCloseTab: noop, onSetActiveTab: noop,
   }))
 }
 

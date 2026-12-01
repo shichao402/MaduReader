@@ -384,9 +384,32 @@ export default function App() {
 
   useEffect(() => {
     function handleKeydown(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if (!(e.ctrlKey || e.metaKey)) return
+      const key = e.key.toLowerCase()
+      if (key === 'k') {
         e.preventDefault()
         setPaletteOpen((v) => !v)
+        return
+      }
+      // 在输入框/可编辑区里按组合键不抢占，避免干扰正文输入与查找框
+      const target = e.target as HTMLElement | null
+      if (target?.isContentEditable || target?.closest('input, textarea, select, [contenteditable]')) return
+      if (key === 'b' && e.shiftKey) {
+        // Ctrl/Cmd+Shift+B：切换侧边栏左右位置
+        e.preventDefault()
+        toggleSidebarPosition()
+      } else if (key === 'e' && e.shiftKey) {
+        // Ctrl/Cmd+Shift+E：刷新文件树。避开 Ctrl+R / F5 这类 WebView2 拦不住的页面重载键
+        e.preventDefault()
+        void getTabStore().refreshFileTree()
+      } else if (key === 'o' && !e.shiftKey) {
+        // Ctrl/Cmd+O：打开文件，与命令面板 cmd:open 共用同一事件
+        e.preventDefault()
+        window.dispatchEvent(new Event('trigger-open-file'))
+      } else if (key === 'b' && !e.shiftKey) {
+        // Ctrl/Cmd+B：折叠 / 展开侧边栏
+        e.preventDefault()
+        toggleSidebar()
       }
     }
     const open = () => setPaletteOpen(true)
@@ -402,24 +425,22 @@ export default function App() {
 
   return (
     <div className="flex w-screen h-screen overflow-hidden app-root">
-      {sidebarCollapsed ? (
-        <SidebarIconBar
-          sidebarPosition={sidebarPosition}
-          isDark={settingsStore.isDark}
-          activeView={sidebarView}
-          onSetView={(view) => {
-            setSidebarView(view)
-            tabStore.setSidebarView(view)
-            toggleSidebar()
-          }}
-          onToggleTheme={() => settingsStore.toggleTheme()}
-          onRefreshTree={() => tabStore.refreshFileTree()}
-          onExpand={toggleSidebar}
-        />
-      ) : (
+      <SidebarIconBar
+        sidebarPosition={sidebarPosition}
+        activeView={sidebarView}
+        collapsed={sidebarCollapsed}
+        onSetView={(view) => {
+          setSidebarView(view)
+          tabStore.setSidebarView(view)
+          // 收起态点目录/大纲顺带展开；展开态图标栏常驻，仅切换视图、不改变折叠状态
+          if (sidebarCollapsed) toggleSidebar()
+        }}
+        onToggleCollapse={toggleSidebar}
+      />
+      {!sidebarCollapsed && (
         <div
           className="h-full shrink-0 transition-all"
-          style={{ order: sidebarPosition === 'right' ? 2 : 0 }}
+          style={{ order: sidebarPosition === 'right' ? 1 : 0 }}
         >
           <Sidebar
             view={sidebarView}
@@ -436,10 +457,6 @@ export default function App() {
             sidebarPosition={sidebarPosition}
             sidebarWidth={sidebarWidth}
             onSidebarWidthChange={setSidebarWidth}
-            onViewChange={setSidebarView}
-            onCollapse={toggleSidebar}
-            onTogglePosition={toggleSidebarPosition}
-            onRefreshTree={() => tabStore.refreshFileTree()}
             onOpenFile={(path) => { void openUserPaths([path], { updateWorkspace: false }) }}
             onToggleNode={(path) => tabStore.toggleFileNode(path)}
             onCloseTab={(id) => tabStore.closeTab(id)}
@@ -462,6 +479,7 @@ export default function App() {
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
         onToggleSidebar={toggleSidebar}
+        onTogglePosition={toggleSidebarPosition}
       />
     </div>
   )
