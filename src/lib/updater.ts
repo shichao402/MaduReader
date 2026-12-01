@@ -58,6 +58,12 @@ async function call(cmd: string): Promise<UpdateView | null> {
 
 export const getUpdateStatus = () => call('update_status')
 export const checkUpdate = () => call('update_check')
+export const setUpdateChannel = (channel: string) => {
+  if (!isTauri) return Promise.resolve(null)
+  return import('@tauri-apps/api/core').then(({ invoke }) =>
+    invoke<UpdateView>('update_set_channel', { channel }),
+  )
+}
 export const downloadUpdate = () => call('update_download')
 export const applyUpdate = () => call('update_apply')
 

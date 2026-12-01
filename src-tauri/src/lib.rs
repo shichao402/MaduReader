@@ -601,6 +601,7 @@ pub fn run() {
             open_default_apps_settings,
             updater::update_status,
             updater::update_check,
+            updater::update_set_channel,
             updater::update_download,
             updater::update_apply
         ])

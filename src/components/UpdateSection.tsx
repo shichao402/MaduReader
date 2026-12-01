@@ -8,6 +8,7 @@ import {
   getUpdateStatus,
   onUpdateStatus,
   progressPercent,
+  setUpdateChannel,
   updatesSupported,
   type UpdateView,
 } from '../lib/updater'
@@ -24,6 +25,11 @@ const CHANNEL_LABEL: Record<string, string> = {
   local: '本地构建',
 }
 
+const channelOptions = [
+  { value: 'stable', label: '正式版（stable）' },
+  { value: 'dev', label: '开发版（dev）' },
+]
+
 interface Props {
   open: boolean
   section: string
@@ -34,6 +40,7 @@ interface Props {
 export default function UpdateSection({ open, section, sectionTitle }: Props) {
   const [view, setView] = useState<UpdateView | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [switching, setSwitching] = useState(false)
   const supported = updatesSupported()
 
   useEffect(() => {
@@ -64,6 +71,29 @@ export default function UpdateSection({ open, section, sectionTitle }: Props) {
   }, [])
 
   const hint = 'text-xs text-[color:var(--color-text-secondary)]'
+  // 本地构建（未接入更新）时渠道显示为 stable，便于用户先选好渠道
+  const activeChannel = view && view.channel !== 'local' ? view.channel : 'stable'
+  const busy =
+    switching ||
+    view?.phase === 'checking' ||
+    view?.phase === 'downloading' ||
+    view?.phase === 'applying'
+
+  async function changeChannel(channel: string) {
+    if (channel === activeChannel || switching) return
+    setSwitching(true)
+    setError(null)
+    try {
+      const v = await setUpdateChannel(channel)
+      if (v) setView(v)
+      // 切换后按新渠道即时重新检查；enabled 为 false（本地构建）时跳过
+      if (v?.enabled) await run(checkUpdate)
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setSwitching(false)
+    }
+  }
 
   if (!supported) {
     return (
@@ -75,7 +105,6 @@ export default function UpdateSection({ open, section, sectionTitle }: Props) {
   }
 
   const phase = view?.phase
-  const busy = phase === 'checking' || phase === 'downloading' || phase === 'applying'
   const pct = view ? progressPercent(view.progress) : null
   const notes = view?.available?.releaseNotes
   const notesUrl = view?.available?.releaseNotesUrl
@@ -84,6 +113,28 @@ export default function UpdateSection({ open, section, sectionTitle }: Props) {
   return (
     <div className={section} data-testid="update-section">
       <h3 className={sectionTitle}>软件更新</h3>
+      <div className="mb-3">
+        <label className="block text-sm text-[color:var(--color-text-primary)] mb-1.5" htmlFor="update-channel">
+          更新渠道
+        </label>
+        <select
+          id="update-channel"
+          data-testid="update-channel-select"
+          className="w-full px-3 py-2 text-sm bg-[color:var(--color-bg-secondary)] border border-[color:var(--color-border-base)] rounded-md text-[color:var(--color-text-primary)] focus:outline-none focus:border-[color:var(--color-primary)] disabled:opacity-50"
+          value={activeChannel}
+          disabled={busy}
+          onChange={(e) => void changeChannel(e.target.value)}
+        >
+          {channelOptions.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+        <p className="mt-1 text-xs text-[color:var(--color-text-secondary)]">
+          切换后按新渠道立即检查更新。开发版更新更频繁，正式版更稳定。
+        </p>
+      </div>
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="text-sm text-[color:var(--color-text-primary)]">

@@ -94,7 +94,7 @@ impl UpdateState {
         let disabled = disabled_reason();
         let view = UpdateView {
             enabled: disabled.is_none(),
-            channel: channel().to_string(),
+            channel: channel(),
             current_version: current_version(app),
             current_code: release_code().unwrap_or(0),
             phase: if disabled.is_some() { Phase::Disabled } else { Phase::Idle },
@@ -139,11 +139,47 @@ impl UpdateState {
     }
 }
 
-fn channel() -> &'static str {
+/// 渠道偏好文件：用户可在设置页切换，落盘到应用数据目录。
+/// 只允许 stable / dev 两个值，缺省或非法时回退到安装包内置的编译期渠道。
+const CHANNEL_FILE: &str = "update-channel.json";
+
+fn channel_path() -> Option<PathBuf> {
+    dirs::data_dir().map(|dir| dir.join("madureader").join(CHANNEL_FILE))
+}
+
+fn read_channel_override() -> Option<String> {
+    let path = channel_path()?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    let value = serde_json::from_str::<serde_json::Value>(&text)
+        .ok()?
+        .get("channel")?
+        .as_str()?
+        .to_string();
+    match value.as_str() {
+        "stable" | "dev" => Some(value),
+        _ => None,
+    }
+}
+
+fn write_channel_override(channel: &str) -> Result<(), String> {
+    let path = channel_path().ok_or_else(|| "无法定位应用数据目录".to_string())?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("无法创建更新配置目录：{e}"))?;
+    }
+    let content = serde_json::to_string(&serde_json::json!({ "channel": channel }))
+        .map_err(|e| format!("序列化渠道配置失败：{e}"))?;
+    std::fs::write(&path, content).map_err(|e| format!("写入渠道配置失败：{e}"))
+}
+
+/// 当前生效渠道：优先用户设置，其次安装包编译期渠道，本地构建显示 local。
+fn channel() -> String {
+    if let Some(value) = read_channel_override() {
+        return value;
+    }
     match RELEASE_CHANNEL {
-        Some("dev") => "dev",
-        Some("stable") => "stable",
-        _ => "local",
+        Some("dev") => "dev".to_string(),
+        Some("stable") => "stable".to_string(),
+        _ => "local".to_string(),
     }
 }
 
@@ -278,7 +314,7 @@ fn open_updater() -> Result<Updater, String> {
     };
     let sidecar = layout.install_root.join(&layout.sidecar_relpath);
     let runtime = proto::Runtime {
-        channel: channel().to_string(),
+        channel: channel(),
         current_code: release_code().unwrap_or(0),
         client_selectors: HashMap::from([("os-arch".to_string(), selector.to_string())]),
         data_dir: data_dir.to_string_lossy().into_owned(),
@@ -631,6 +667,31 @@ pub fn update_status(state: tauri::State<'_, Arc<UpdateState>>) -> UpdateView {
 #[tauri::command]
 pub async fn update_check(app: AppHandle) -> Result<UpdateView, String> {
     Ok(check(app, true).await)
+}
+
+/// 切换更新渠道并即时生效：落盘偏好后丢弃缓存的引擎实例，
+/// 下次 check/download 会按新渠道重建（引擎每次调用都是独立进程，旧实例只是配置快照）。
+/// 同时清空旧渠道残留的更新状态，前端拿到快照后再触发一次强制检查。
+#[tauri::command]
+pub fn update_set_channel(app: AppHandle, channel: String) -> Result<UpdateView, String> {
+    if channel != "stable" && channel != "dev" {
+        return Err(format!("不支持的更新渠道：{channel}"));
+    }
+    write_channel_override(&channel)?;
+    let state = state(&app);
+    // 清掉按旧渠道打开的引擎实例；下次调用会按新渠道重建
+    if let Ok(mut slot) = state.updater.lock() {
+        *slot = None;
+    }
+    Ok(state.update(&app, |view| {
+        view.channel = channel;
+        view.phase = Phase::Idle;
+        view.message = None;
+        view.available = None;
+        view.progress = None;
+        view.manual_url = None;
+        view.checked_at = None;
+    }))
 }
 
 #[tauri::command]
