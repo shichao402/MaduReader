@@ -201,16 +201,9 @@ export default function Sidebar({
         borderLeftWidth: sidebarPosition === 'right' ? 1 : 0,
       }}
     >
-      {/* 头部：只保留标题；折叠由常驻图标栏承担，切换位置 / 刷新移到命令面板 */}
-      <div className="flex items-center px-3 py-2.5 border-b border-[color:var(--color-border-base)] bg-[color:var(--color-sidebar-header)]">
-        <span className="text-sm font-semibold text-[color:var(--color-text-primary)] truncate">
-          Ma读
-        </span>
-      </div>
-
-      {/* 视图内容：目录 / 大纲由常驻图标栏切换，这里不再重复放横排页签 */}
+      {/* 视图内容：目录 / 大纲由常驻图标栏切换，不再放标题条与横排页签，留出更多垂直空间 */}
       <FileContextMenu
-        className="flex-1 overflow-y-auto overflow-x-hidden"
+        className="flex-1 overflow-y-auto overflow-x-hidden pt-1"
         workingDirectory={workingDirectory}
         onOpenFile={onOpenFile}
       >
