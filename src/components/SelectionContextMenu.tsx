@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom'
 import { Copy, Quote } from 'lucide-react'
 import { copyText } from '../lib/clipboard'
-import { toRelative } from './OpenFilesGroup'
+import { relativeToRoots } from '../lib/workspaceRoots'
 
 interface SelectionTarget {
   reference: string
@@ -16,8 +16,8 @@ interface SelectionContextMenuProps {
   className?: string
   /** 当前正在阅读的文件绝对路径；无路径（如虚拟工作区）时退化为仅复制文本 */
   documentPath: string
-  /** 工作目录，用于把绝对路径转相对路径，跟随文件右键菜单的逻辑 */
-  workingDirectory: string
+  /** 工作区根目录，把绝对路径转成相对所属根的路径，跟随文件右键菜单的逻辑 */
+  roots: readonly string[]
   /** 正文内容根节点，用于约束选区必须落在正文内 */
   contentRef: React.RefObject<HTMLElement | null>
 }
@@ -40,10 +40,9 @@ function sourceSpanOf(node: Node | null, root: HTMLElement): { start: number; en
   return null
 }
 
-/** 把绝对路径按工作目录转为引用用路径（有工作目录则相对，否则原样绝对），统一用正斜杠 */
-function referencePath(documentPath: string, workingDirectory: string): string {
-  const rel = workingDirectory ? toRelative(documentPath, workingDirectory) : documentPath
-  return rel.replace(/\\/g, '/')
+/** 把绝对路径转为引用用路径：在某个根目录内则相对该根，否则原样绝对，统一用正斜杠 */
+function referencePath(documentPath: string, roots: readonly string[]): string {
+  return relativeToRoots(documentPath, roots).relative
 }
 
 /**
@@ -54,7 +53,7 @@ function buildReference(
   selection: Selection,
   root: HTMLElement,
   documentPath: string,
-  workingDirectory: string,
+  roots: readonly string[],
 ): { reference: string; text: string } | null {
   if (selection.rangeCount === 0) return null
   const text = selection.toString().trim()
@@ -62,7 +61,7 @@ function buildReference(
   const range = selection.getRangeAt(0)
   if (!root.contains(range.commonAncestorContainer)) return null
 
-  const path = documentPath ? referencePath(documentPath, workingDirectory) : ''
+  const path = documentPath ? referencePath(documentPath, roots) : ''
   const startSpan = sourceSpanOf(range.startContainer, root)
   const endSpan = sourceSpanOf(range.endContainer, root)
 
@@ -80,7 +79,7 @@ export default function SelectionContextMenu({
   children,
   className,
   documentPath,
-  workingDirectory,
+  roots,
   contentRef,
 }: SelectionContextMenuProps) {
   const [target, setTarget] = useState<SelectionTarget | null>(null)
@@ -135,7 +134,7 @@ export default function SelectionContextMenu({
     const root = contentRef.current
     const selection = window.getSelection()
     if (!root || !selection) return
-    const built = buildReference(selection, root, documentPath, workingDirectory)
+    const built = buildReference(selection, root, documentPath, roots)
     if (!built) return
     event.preventDefault()
     event.stopPropagation()

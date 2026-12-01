@@ -3,6 +3,7 @@
 
 import type { SessionData } from '../lib/session'
 import { perfLog } from '../lib/perfLog'
+import { rootDisplayName } from '../lib/workspaceRoots'
 import { DEFAULT_FILE_POLICY, DAY_MS, compareFileActivity, filePathKey, sanitizeFilePolicy, sanitizeActivity, sanitizeInactive, type FilePolicy, type InactiveFile } from '../lib/fileActivity'
 
 export interface Tab {
@@ -32,6 +33,18 @@ export interface VirtualFile {
   content: string
 }
 
+/** 工作区里的一个根目录：各自持有目录树、读取错误与折叠状态。 */
+export interface WorkspaceRoot {
+  path: string
+  name: string
+  tree: FileNode[]
+  error: string | null
+  /** 侧栏里该根目录分组是否收起 */
+  collapsed: boolean
+  /** 是否完成过至少一次扫描，用来区分「还在加载」和「确实没有 Markdown」 */
+  loaded: boolean
+}
+
 type SidebarView = 'tree' | 'outline'
 type Listener = () => void
 
@@ -40,6 +53,18 @@ interface DirectoryScan {
   directories: Map<string, Set<string>>
   failures: Map<string, string>
   readDir?: typeof import('../lib/fsAccess').allowAndReadDir
+}
+
+/** 一个根目录的一次扫描结果；tree 为 null 表示根目录本身读取失败。 */
+interface RootScan {
+  root: WorkspaceRoot
+  scan: DirectoryScan
+  tree: FileNode[] | null
+  error: string | null
+}
+
+function createRoot(path: string): WorkspaceRoot {
+  return { path, name: rootDisplayName(path), tree: [], error: null, collapsed: false, loaded: false }
 }
 
 function normalizePath(path: string): string {
@@ -121,18 +146,20 @@ class TabStore {
   private _inactiveFiles: InactiveFile[] = []
   private _filePolicy: FilePolicy = { ...DEFAULT_FILE_POLICY }
   private _activeTabId: string | null = null
-  private _workingDirectory = ''
-  private _fileTree: FileNode[] = []
+  private _roots: WorkspaceRoot[] = []
+  /** 多根时 fileTree 的拼接视图缓存，各根的树引用不变就复用同一个数组。 */
+  private _combinedTree: { trees: FileNode[][]; nodes: FileNode[] } = { trees: [], nodes: [] }
   private _sidebarView: SidebarView = 'tree'
   private _isVirtualWorkspace = false
-  private _directoryError: string | null = null
   private _directoryGeneration = 0
   private _openGeneration = 0
 
   // 跨 reset/切目录仍持有实际扫描锁。请求序号只递增，所有等待者共享补扫闭环。
+  // 待扫描的根目录记在 _dirtyRoots，每轮补扫取走当时还在工作区里的那些。
   private _refreshTask: Promise<void> | null = null
   private _refreshRequested = 0
   private _refreshCompleted = 0
+  private _dirtyRoots = new Set<WorkspaceRoot>()
 
   private _tabCounter = 0
   private _virtualFiles = new Map<string, string>()
@@ -158,21 +185,41 @@ class TabStore {
     this._listeners.forEach((listener) => listener())
   }
 
-  /** 所有目录入口共用的代次边界；同路径恢复/重建也可以强制隔离。 */
-  private changeWorkspace(dir: string, virtual = false, force = false, invalidateOpens = true): boolean {
-    const normalized = normalizePath(dir)
-    const changed = normalized !== this._workingDirectory || virtual !== this._isVirtualWorkspace
+  /**
+   * 整体替换工作区根目录，是所有「换工作区」入口共用的代次边界；同路径恢复/重建也可以强制隔离。
+   * 路径和虚拟标记都没变的根目录沿用原对象，保留树、错误与展开状态。
+   * 单独增删根目录不走这里，不会作废其他根目录的扫描和进行中的打开。
+   */
+  private replaceRoots(dirs: string[], virtual = false, force = false, invalidateOpens = true): boolean {
+    const paths: string[] = []
+    for (const dir of dirs) {
+      const path = normalizePath(dir)
+      if (path && !paths.some((item) => filePathKey(item) === filePathKey(path))) paths.push(path)
+    }
+    const changed = virtual !== this._isVirtualWorkspace || paths.length !== this._roots.length ||
+      paths.some((path, index) => path !== this._roots[index].path)
     if (!force && !changed) return false
     this._directoryGeneration += 1
     if (invalidateOpens) this._openGeneration += 1
-    this._workingDirectory = normalized
+    const reusable = virtual === this._isVirtualWorkspace ? this._roots : []
+    this._roots = paths.map((path) => reusable.find((root) => root.path === path) ?? createRoot(path))
     this._isVirtualWorkspace = virtual
-    if (changed) {
-      this._directoryError = null
-      this._fileTree = []
-    }
     if (!virtual) this._virtualFiles.clear()
     return changed
+  }
+
+  private findRoot(dir: string): WorkspaceRoot | undefined {
+    const key = filePathKey(normalizePath(dir))
+    return this._roots.find((root) => filePathKey(root.path) === key)
+  }
+
+  /** 按区分大小写的前缀找文件所属根（嵌套时取最深）；要和扫描到的真实文件名比对，不能放宽大小写。 */
+  private ownerRoot(path: string): WorkspaceRoot | undefined {
+    let owner: WorkspaceRoot | undefined
+    for (const root of this._roots) {
+      if (path.startsWith(directoryPrefix(root.path)) && (!owner || root.path.length > owner.path.length)) owner = root
+    }
+    return owner
   }
 
   get version(): number {
@@ -182,15 +229,15 @@ class TabStore {
   /** 测试隔离用：恢复到初始空状态，但不释放尚未完成的实际扫描锁。 */
   reset(): void {
     const changed = this._tabs.length > 0 || this._inactiveFiles.length > 0 || this._activeTabId !== null ||
-      this._workingDirectory !== '' || this._fileTree.length > 0 ||
-      this._sidebarView !== 'tree' || this._isVirtualWorkspace || this._directoryError !== null
-    this.changeWorkspace('', false, true)
+      this._roots.length > 0 || this._combinedTree.nodes.length > 0 ||
+      this._sidebarView !== 'tree' || this._isVirtualWorkspace
+    this.replaceRoots([], false, true)
+    this._combinedTree = { trees: [], nodes: [] }
+    this._dirtyRoots.clear()
     this._tabs = []
     this._inactiveFiles = []
     this._filePolicy = { ...DEFAULT_FILE_POLICY }
     this._activeTabId = null
-    this._fileTree = []
-    this._directoryError = null
     this._sidebarView = 'tree'
     this._tabCounter = 0
     if (changed) this.emit()
@@ -218,29 +265,48 @@ class TabStore {
     this.emit()
   }
 
+  /** 主根目录（第一个根）；兼容单目录时代的调用方。 */
   get workingDirectory(): string {
-    return this._workingDirectory
+    return this._roots[0]?.path ?? ''
   }
 
   set workingDirectory(value: string) {
     this.setWorkingDirectory(value)
   }
 
+  get roots(): readonly WorkspaceRoot[] {
+    return this._roots
+  }
+
+  get rootPaths(): string[] {
+    return this._roots.map((root) => root.path)
+  }
+
   get isVirtualWorkspace(): boolean {
     return this._isVirtualWorkspace
   }
 
+  /** 各根目录读取错误的汇总，没有错误时为 null。 */
   get directoryError(): string | null {
-    return this._directoryError
+    const errors = this._roots.map((root) => root.error).filter((error): error is string => Boolean(error))
+    return errors.length ? errors.join('\n') : null
   }
 
+  /** 单根时就是该根的树；多根时是各根顶层节点拼接成的视图，供命令面板搜索和按路径查节点。 */
   get fileTree(): FileNode[] {
-    return this._fileTree
+    if (this._roots.length === 1) return this._roots[0].tree
+    const trees = this._roots.map((root) => root.tree)
+    const cached = this._combinedTree
+    if (trees.length !== cached.trees.length || trees.some((tree, index) => tree !== cached.trees[index])) {
+      this._combinedTree = { trees, nodes: trees.flat() }
+    }
+    return this._combinedTree.nodes
   }
 
   set fileTree(value: FileNode[]) {
-    if (sameFileTree(this._fileTree, value)) return
-    this._fileTree = value
+    const root = this._roots.length === 1 ? this._roots[0] : undefined
+    if (!root || sameFileTree(root.tree, value)) return
+    root.tree = value
     this.emit()
   }
 
@@ -360,8 +426,9 @@ class TabStore {
       this._activeTabId = newTab.id
       this.maintainFiles()
 
-      const directoryChanged = !this._workingDirectory &&
-        this.changeWorkspace(getDirName(normalizedPath), this._isVirtualWorkspace, false, false)
+      // 只在工作区为空时把文件所在目录作为第一个根；已有根目录时打开文件不改动工作区。
+      const directoryChanged = this._roots.length === 0 &&
+        this.replaceRoots([getDirName(normalizedPath)], this._isVirtualWorkspace, false, false)
       this.emit()
       if (directoryChanged) await this.refreshFileTree()
     } catch (e) {
@@ -445,8 +512,11 @@ class TabStore {
     })
   }
 
-  refreshFileTree(): Promise<void> {
-    if (!this._workingDirectory) return Promise.resolve()
+  /** 刷新全部根目录；传入根目录路径时只刷新该根。 */
+  refreshFileTree(root?: string): Promise<void> {
+    const targets = root === undefined ? this._roots : this._roots.filter((item) => item === this.findRoot(root))
+    if (!targets.length) return Promise.resolve()
+    targets.forEach((item) => this._dirtyRoots.add(item))
     this._refreshRequested += 1
     return this.ensureRefreshTask()
   }
@@ -558,77 +628,109 @@ class TabStore {
     while (this._refreshCompleted < this._refreshRequested) {
       const request = this._refreshRequested
       const generation = this._directoryGeneration
-      const root = this._workingDirectory
       const virtual = this._isVirtualWorkspace
-      if (!root) {
+      const targets = this._roots.filter((root) => this._dirtyRoots.has(root))
+      this._dirtyRoots.clear()
+      if (!targets.length) {
         this._refreshCompleted = request
         continue
       }
-      const scan: DirectoryScan = {
-        previousTree: this._fileTree,
-        directories: new Map(),
-        failures: new Map(),
-      }
       const t0 = performance.now()
-      let outcome = 'stale'
+      const outcomes = new Map<WorkspaceRoot, string>(targets.map((root) => [root, 'stale']))
       try {
-        const tree = pruneNonMarkdownNodes(virtual
-          ? this.buildVirtualFileTree(root)
-          : await this.buildFileTree(root, 0, scan))
+        // 同一轮里各根目录并行扫描；每轮之间仍串行，旧轮次的递归分支结束前不开始新一轮。
+        const scans = await Promise.all(targets.map((root) => this.scanRoot(root, virtual)))
         if (generation !== this._directoryGeneration) continue
-        const sources = virtual ? new Map<Tab, boolean>() : await this.checkTabSources(root, scan)
+        const sources = virtual ? new Map<Tab, boolean>() : await this.checkTabSources(scans)
         if (generation !== this._directoryGeneration) continue
 
-        // 必须在所有 await 之后读取当前树，包含扫描期间刚刚发生的展开/折叠。
-        preserveExpansion(tree, this._fileTree)
-        const error = scan.failures.size > 0
-          ? [...scan.failures.values()].sort().join('\n')
-          : null
-        const treeChanged = !sameFileTree(this._fileTree, tree)
-        let changed = treeChanged || this._directoryError !== error
-        if (treeChanged) this._fileTree = tree
-        this._directoryError = error
+        let changed = false
+        for (const result of scans) {
+          const { root } = result
+          // 扫描期间被移出工作区的根目录，结果直接丢弃。
+          if (!this._roots.includes(root)) continue
+          if (result.tree) {
+            // 必须在所有 await 之后读取当前树，包含扫描期间刚刚发生的展开/折叠。
+            preserveExpansion(result.tree, root.tree)
+            const error = result.scan.failures.size > 0
+              ? [...result.scan.failures.values()].sort().join('\n')
+              : null
+            if (!sameFileTree(root.tree, result.tree)) {
+              root.tree = result.tree
+              changed = true
+            }
+            if (root.error !== error) {
+              root.error = error
+              changed = true
+            }
+            outcomes.set(root, error ? 'partial' : 'success')
+          } else {
+            // 根目录失败不等于空目录，保留树、标签、正文以及已有的丢失标记。
+            if (root.error !== result.error) {
+              root.error = result.error
+              changed = true
+            }
+            outcomes.set(root, 'error')
+          }
+          if (!root.loaded) {
+            root.loaded = true
+            changed = true
+          }
+        }
         for (const [tab, missing] of sources) {
           if (!this._tabs.includes(tab) || Boolean(tab.sourceMissing) === missing) continue
           tab.sourceMissing = missing
           changed = true
         }
-        outcome = error ? 'partial' : 'success'
         if (changed) this.emit()
       } catch (e) {
-        if (generation !== this._directoryGeneration) continue
-        // 根目录失败不等于空目录，保留树、标签、正文以及已有的丢失标记。
-        const error = e instanceof Error ? e.message : String(e)
-        outcome = 'error'
-        console.error('[Tabs] Failed to refresh file tree:', root, e)
-        if (this._directoryError !== error) {
-          this._directoryError = error
-          this.emit()
-        }
+        console.error('[Tabs] Failed to apply file tree refresh:', e)
       } finally {
         this._refreshCompleted = request
-        void perfLog(
-          `frontend: file tree scan generation=${generation} request=${request} ` +
-          `root=${root} ${outcome} in ${(performance.now() - t0).toFixed(0)}ms`,
-        )
+        const elapsed = (performance.now() - t0).toFixed(0)
+        for (const root of targets) {
+          void perfLog(
+            `frontend: file tree scan generation=${generation} request=${request} ` +
+            `root=${root.path} ${outcomes.get(root)} in ${elapsed}ms`,
+          )
+        }
       }
     }
   }
 
-  /** 使用成功列举的目录证明存在/丢失；剪枝边界以外才单独 exists 探测。 */
-  private async checkTabSources(root: string, scan: DirectoryScan): Promise<Map<Tab, boolean>> {
+  private async scanRoot(root: WorkspaceRoot, virtual: boolean): Promise<RootScan> {
+    const scan: DirectoryScan = { previousTree: root.tree, directories: new Map(), failures: new Map() }
+    try {
+      const tree = pruneNonMarkdownNodes(virtual
+        ? this.buildVirtualFileTree(root.path)
+        : await this.buildFileTree(root.path, 0, scan))
+      return { root, scan, tree, error: null }
+    } catch (e) {
+      console.error('[Tabs] Failed to refresh file tree:', root.path, e)
+      return { root, scan, tree: null, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
+  /**
+   * 用成功列举的目录证明存在/丢失；剪枝边界以外才单独 exists 探测。
+   * 所属根本轮没扫或根目录读取失败的标签保持原状；不属于任何根的标签每轮都探测。
+   */
+  private async checkTabSources(scans: RootScan[]): Promise<Map<Tab, boolean>> {
     const sources = new Map<Tab, boolean>()
     let fsModule: Promise<typeof import('@tauri-apps/plugin-fs')> | undefined
     await Promise.all(this._tabs.filter((tab) => !tab.isUntitled && tab.path).map(async (tab) => {
       const path = normalizePath(tab.path)
-      // 子目录不可读时，不把陈旧内容当作存在/丢失证据，也不探测后误标删除。
-      if ([...scan.failures.keys()].some((dir) => isWithinPath(path, dir))) return
+      const owner = this.ownerRoot(path)
       let exists: boolean | undefined
-      if (path.startsWith(directoryPrefix(root))) {
-        const parts = path.slice(directoryPrefix(root).length).split('/')
-        let parent = root
+      if (owner) {
+        const result = scans.find((item) => item.root === owner)
+        if (!result?.tree) return
+        // 子目录不可读时，不把陈旧内容当作存在/丢失证据，也不探测后误标删除。
+        if ([...result.scan.failures.keys()].some((dir) => isWithinPath(path, dir))) return
+        const parts = path.slice(directoryPrefix(owner.path).length).split('/')
+        let parent = owner.path
         for (let index = 0; index < parts.length; index += 1) {
-          const entries = scan.directories.get(parent)
+          const entries = result.scan.directories.get(parent)
           if (!entries) break
           if (!entries.has(parts[index])) {
             exists = false
@@ -654,9 +756,9 @@ class TabStore {
   }
 
   async buildFileTree(
-    dir = this._workingDirectory,
+    dir = this.workingDirectory,
     depth = 0,
-    scan: DirectoryScan = { previousTree: this._fileTree, directories: new Map(), failures: new Map() },
+    scan: DirectoryScan = { previousTree: this.fileTree, directories: new Map(), failures: new Map() },
   ): Promise<FileNode[]> {
     if (!dir || depth > 10) return []
     dir = normalizePath(dir)
@@ -748,14 +850,52 @@ class TabStore {
     this.emit()
   }
 
+  /** 用单个目录替换整个工作区（单目录时代的语义，会话恢复与测试仍在用）。 */
   setWorkingDirectory(dir: string): void {
-    if (this.changeWorkspace(dir)) this.emit()
+    if (this.replaceRoots([dir])) this.emit()
     void this.refreshFileTree()
+  }
+
+  /** 把目录加入工作区；已在工作区里则展开并刷新。虚拟工作区下等同切换到这个真实目录。 */
+  addWorkspaceRoot(dir: string): void {
+    const path = normalizePath(dir)
+    if (!path) return
+    if (this._isVirtualWorkspace) {
+      this.setWorkingDirectory(path)
+      return
+    }
+    let root = this.findRoot(path)
+    if (!root) {
+      root = createRoot(path)
+      this._roots = [...this._roots, root]
+      this.emit()
+    } else if (root.collapsed) {
+      root.collapsed = false
+      this.emit()
+    }
+    void this.refreshFileTree(root.path)
+  }
+
+  /** 移出工作区：只是不再显示该目录树，已打开的文件保留，之后按工作区外文件单独监听。 */
+  removeWorkspaceRoot(dir: string): void {
+    const root = this.findRoot(dir)
+    if (!root) return
+    this._roots = this._roots.filter((item) => item !== root)
+    this._dirtyRoots.delete(root)
+    if (!this._roots.length) this._isVirtualWorkspace = false
+    this.emit()
+  }
+
+  toggleRootCollapsed(dir: string): void {
+    const root = this.findRoot(dir)
+    if (!root) return
+    root.collapsed = !root.collapsed
+    this.emit()
   }
 
   async setVirtualWorkspace(root: string, files: VirtualFile[]): Promise<void> {
     this.beforeDocumentChange()
-    this.changeWorkspace(root, true, true)
+    this.replaceRoots([root], true, true)
     this._inactiveFiles = []
     this._tabs = []
     this._activeTabId = null
@@ -763,14 +903,19 @@ class TabStore {
     for (const file of files) {
       this._virtualFiles.set(normalizePath(file.path), file.content)
     }
-    this._fileTree = pruneNonMarkdownNodes(this.buildVirtualFileTree(this._workingDirectory))
+    const virtualRoot = this._roots[0]
+    if (virtualRoot) {
+      virtualRoot.tree = pruneNonMarkdownNodes(this.buildVirtualFileTree(virtualRoot.path))
+      virtualRoot.error = null
+      virtualRoot.loaded = true
+    }
     this.emit()
     const firstFile = files.find((file) => isMarkdownFile(file.path))
     if (firstFile) await this.openFile(firstFile.path)
   }
 
   toggleFileNode(nodePath: string): void {
-    const node = findNodeInTree(this._fileTree, normalizePath(nodePath))
+    const node = findNodeInTree(this.fileTree, normalizePath(nodePath))
     if (node) {
       node.expanded = !node.expanded
       this.emit()
@@ -778,7 +923,7 @@ class TabStore {
   }
 
   findNode(targetPath: string): FileNode | undefined {
-    return findNodeInTree(this._fileTree, normalizePath(targetPath))
+    return findNodeInTree(this.fileTree, normalizePath(targetPath))
   }
 
   openFileFromTree(path: string): void {
@@ -786,10 +931,12 @@ class TabStore {
     this.openFile(path).catch(console.error)
   }
 
-  /** 当前会话快照：工作目录、打开的文件（按标签顺序）、最后显示的文件 */
+  /** 当前会话快照：工作区根目录、打开的文件（按标签顺序）、最后显示的文件 */
   snapshotSession(): SessionData {
     return {
-      workingDirectory: this._workingDirectory,
+      // 旧版本只认 workingDirectory，降级后至少还能恢复主根目录。
+      workingDirectory: this.workingDirectory,
+      workspaceRoots: this.rootPaths,
       openPaths: this._tabs.filter((t) => !t.isUntitled).map((t) => t.path),
       activePath: this.activeTab && !this.activeTab.isUntitled ? this.activeTab.path : null,
       fileActivity: this._tabs.filter(tab => !tab.isUntitled).map(tab => ({ path: tab.path, lastAccessedAt: tab.lastAccessedAt ?? Date.now(), accessCount: tab.accessCount ?? 1 })),
@@ -799,9 +946,14 @@ class TabStore {
 
   /** 启动恢复先筛选上限，再读正文；休眠文件不做 exists/read，也不持有快照。 */
   async restoreSession(session: SessionData): Promise<void> {
-    const root = normalizePath(session.workingDirectory || this._workingDirectory)
-    const virtual = this._isVirtualWorkspace && root === this._workingDirectory
-    const workspaceChanged = this.changeWorkspace(root, virtual, true)
+    // 新会话存 workspaceRoots；旧会话只有 workingDirectory；都没有时保留当前工作区。
+    const requested = session.workspaceRoots?.length
+      ? session.workspaceRoots
+      : session.workingDirectory ? [session.workingDirectory] : this.rootPaths
+    const roots = requested.map(normalizePath)
+    const virtual = this._isVirtualWorkspace && roots.length === this._roots.length &&
+      roots.every((path, index) => path === this._roots[index].path)
+    const workspaceChanged = this.replaceRoots(roots, virtual, true)
     const generation = this._directoryGeneration
     if (workspaceChanged) this.emit()
     const now = Date.now()
@@ -855,13 +1007,13 @@ class TabStore {
     for (const file of dormant) if (!loaded.has(filePathKey(file.path))) inactive.set(filePathKey(file.path), { ...file, path: normalizePath(file.path) })
     if (JSON.stringify(this._inactiveFiles) !== JSON.stringify([...inactive.values()])) changed = true
     this._inactiveFiles = [...inactive.values()]
-    if (!this._workingDirectory && this._tabs.length) changed = this.changeWorkspace(getDirName(this._tabs[0].path), virtual) || changed
+    if (!this._roots.length && this._tabs.length) changed = this.replaceRoots([getDirName(this._tabs[0].path)], virtual) || changed
     const target = this._tabs.find(tab => activeNormalized && filePathKey(tab.path) === filePathKey(activeNormalized))
       ?? (this._activeTabId ? null : this._tabs[0])
     if (target && this._activeTabId !== target.id) { this._activeTabId = target.id; target.lastAccessedAt = now; changed = true }
     changed = this.maintainFiles(now) || changed
     if (changed) this.emit()
-    if (this._workingDirectory) void this.refreshFileTree()
+    if (this._roots.length) void this.refreshFileTree()
   }
 
 }

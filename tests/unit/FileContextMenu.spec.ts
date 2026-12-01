@@ -25,10 +25,11 @@ let onToggle: ReturnType<typeof vi.fn>
 let clipboardDescriptor: PropertyDescriptor | undefined
 let execDescriptor: PropertyDescriptor | undefined
 
-function render(workingDirectory = ROOT) {
-  act(() => root.render(createElement(FileContextMenu, { workingDirectory, onOpenFile: onOpen },
-    createElement(OpenFilesGroup, { tabs, activeTabId: 'current', workingDirectory, onCloseTab: vi.fn(), onSetActive: vi.fn() }),
+function render(roots: string[] = [ROOT], onRemoveRoot?: (path: string) => void, extra?: ReturnType<typeof createElement>) {
+  act(() => root.render(createElement(FileContextMenu, { roots, onOpenFile: onOpen, onRemoveRoot },
+    createElement(OpenFilesGroup, { tabs, activeTabId: 'current', roots, onCloseTab: vi.fn(), onSetActive: vi.fn() }),
     createElement(FileTree, { nodes, activePath: CURRENT, onOpenFile: onOpen, onToggleNode: onToggle }),
+    extra,
   )))
 }
 function item(path = OTHER): HTMLElement {
@@ -130,9 +131,31 @@ describe('file context menu', () => {
   })
 
   it('不在工作目录内的文件不能把绝对路径冒充相对路径', () => {
-    render('D:/other-root')
+    render(['D:/other-root'])
     open()
     expect(action('复制相对路径').disabled).toBe(true)
+  })
+
+  it('多根工作区里相对路径取文件所属的根，嵌套时取最深的根', async () => {
+    render(['E:/notes', 'D:/workspace', ROOT])
+    open()
+    await choose('复制相对路径')
+    expect(writeText).toHaveBeenCalledWith('英雄设计/鼠标所在文档.md')
+  })
+
+  it('根目录标题提供「从工作区移除」，普通文件夹不提供', async () => {
+    const onRemove = vi.fn()
+    const header = createElement('div', {
+      'data-file-path': ROOT, 'data-file-name': 'PersonalDevDocs', 'data-file-is-dir': 'true', 'data-workspace-root': 'true', tabIndex: 0,
+    }, 'PersonalDevDocs')
+    render([ROOT], onRemove, header)
+    open(item(`${ROOT}/英雄设计`))
+    expect(action('从工作区移除')).toBeUndefined()
+    act(() => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })))
+    open(item(ROOT))
+    await choose('从工作区移除')
+    expect(onRemove).toHaveBeenCalledWith(ROOT)
+    expect(menu()).toBeNull()
   })
 
   it('支持 Shift+F10、方向键循环、Home/End 和 Esc 返回原条目焦点', () => {
@@ -169,9 +192,9 @@ describe('file context menu', () => {
     expect(menu()).toBeNull()
   })
 
-  it('更换工作目录时关闭旧菜单', () => {
+  it('工作区根目录变化时关闭旧菜单', () => {
     open()
-    render('D:/new-workspace')
+    render([ROOT, 'D:/new-workspace'])
     expect(menu()).toBeNull()
   })
 

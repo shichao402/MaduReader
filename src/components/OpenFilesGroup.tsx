@@ -2,6 +2,9 @@ import { useState } from 'react'
 import { ChevronDown, ChevronRight, FileText, X } from 'lucide-react'
 import { cn } from '../lib/utils'
 import type { OpenFilesSort } from '../lib/fileActivity'
+import { relativeToRoots, rootLabels } from '../lib/workspaceRoots'
+
+export { toRelative } from '../lib/workspaceRoots'
 
 export interface Tab {
   id: string
@@ -20,24 +23,10 @@ interface OpenFilesGroupProps {
   sort?: OpenFilesSort
   onSortChange?: (sort: OpenFilesSort) => void
   activeTabId: string | null
-  workingDirectory: string
+  /** 工作区根目录，用于同名文件时显示所属目录 */
+  roots: readonly string[]
   onCloseTab: (id: string) => void
   onSetActive: (id: string) => void
-}
-
-/** 把绝对路径转换为相对工作目录的路径，失败时原样返回 */
-export function toRelative(path: string, root: string): string {
-  const p = path.replace(/\\/g, '/')
-  const slashedRoot = root.replace(/\\/g, '/')
-  const r = slashedRoot === '/' ? '/' : slashedRoot.replace(/\/+$/, '')
-  const prefix = r === '/' ? '/' : `${r}/`
-  const windowsRoot = /^[a-z]:\//i.test(slashedRoot) || r.startsWith('//')
-  const matches = windowsRoot
-    ? p.toLowerCase().startsWith(prefix.toLowerCase())
-    : p.startsWith(prefix)
-
-  if (r && matches) return p.slice(prefix.length)
-  return p
 }
 
 /** 取相对路径中的目录部分，顶层文件返回空串 */
@@ -50,7 +39,7 @@ export function dirOf(rel: string): string {
 export default function OpenFilesGroup({
   tabs,
   activeTabId,
-  workingDirectory,
+  roots,
   onCloseTab,
   onSetActive,
   label = '已打开',
@@ -69,6 +58,7 @@ export default function OpenFilesGroup({
     if (seen.has(t.name)) dupNames.add(t.name)
     seen.add(t.name)
   }
+  const labels = roots.length > 1 ? rootLabels(roots) : null
 
   return (
     <div className="pb-1 mb-1 border-b border-[color:var(--color-border-base)]">
@@ -100,9 +90,13 @@ export default function OpenFilesGroup({
       {!collapsed && (
         <div className="flex flex-col gap-0.5">
           {tabs.map((tab) => {
-            const rel = toRelative(tab.path, workingDirectory)
-            // 重名时顶层文件也要有标识，否则与带副标题的条目行高不一致且含义含糊
-            const sub = dupNames.has(tab.name) ? dirOf(rel) || '.' : ''
+            const { root, relative: rel } = relativeToRoots(tab.path, roots)
+            // 重名时顶层文件也要有标识，否则与带副标题的条目行高不一致且含义含糊；
+            // 多根工作区里同名文件可能来自不同根目录，副标题带上根目录名。
+            const dir = dirOf(rel)
+            const sub = !dupNames.has(tab.name) ? ''
+              : root && labels ? [labels.get(root), dir].filter(Boolean).join('/')
+                : dir || '.'
             return (
             <div
               key={tab.id}

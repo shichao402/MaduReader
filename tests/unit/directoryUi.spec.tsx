@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import OpenFilesGroup, { toRelative, type Tab } from '../../src/components/OpenFilesGroup'
-import Sidebar from '../../src/components/Sidebar'
+import Sidebar, { type WorkspaceRootView } from '../../src/components/Sidebar'
 
 const noop = () => {}
 const tab: Tab = {
@@ -12,14 +12,18 @@ const tab: Tab = {
 
 function opened(tabs: Tab[]) {
   return renderToStaticMarkup(createElement(OpenFilesGroup, {
-    tabs, activeTabId: 'keep', workingDirectory: '/notes', onCloseTab: noop, onSetActive: noop,
+    tabs, activeTabId: 'keep', roots: ['/notes'], onCloseTab: noop, onSetActive: noop,
   }))
 }
 
-function sidebar(directoryError: string | null, view: 'tree' | 'outline' = 'tree') {
+function root(error: string | null, extra: Partial<WorkspaceRootView> = {}): WorkspaceRootView {
+  return { path: '/notes', name: 'notes', tree: [], error, collapsed: false, loaded: true, ...extra }
+}
+
+function sidebar(directoryError: string | null, view: 'tree' | 'outline' = 'tree', roots = [root(directoryError)]) {
   return renderToStaticMarkup(createElement(Sidebar, {
-    view, fileTree: [], tabs: [tab], activeTabId: 'keep', workingDirectory: '/notes',
-    activePath: tab.path, directoryError, sidebarPosition: 'left', sidebarWidth: 280,
+    view, roots, tabs: [tab], activeTabId: 'keep',
+    activePath: tab.path, sidebarPosition: 'left', sidebarWidth: 280,
     onSidebarWidthChange: noop, onOpenFile: noop, onToggleNode: noop, onCloseTab: noop, onSetActiveTab: noop,
   }))
 }
@@ -53,6 +57,57 @@ describe('directory sync UI', () => {
   })
   it('escapes error details instead of treating them as markup', () => {
     expect(sidebar('<script>bad</script>')).toContain('&lt;script&gt;bad&lt;/script&gt;')
+  })
+})
+
+describe('multi-root workspace sidebar', () => {
+  const file = (path: string) => ({ name: path.split('/').pop()!, path, isDir: false, children: [], expanded: false })
+  it('renders every root as its own section with its own tree', () => {
+    const html = sidebar(null, 'tree', [
+      root(null, { path: 'D:/work/specs', name: 'specs', tree: [file('D:/work/specs/a.md')] }),
+      root(null, { path: 'E:/notes', name: 'notes', tree: [file('E:/notes/b.md')] }),
+    ])
+    expect(html).toContain('工作区目录 specs')
+    expect(html).toContain('工作区目录 notes')
+    expect(html.indexOf('a.md')).toBeLessThan(html.indexOf('工作区目录 notes'))
+    expect(html).toContain('data-workspace-root="true"')
+  })
+  it('shows an error only under the failing root', () => {
+    const html = sidebar(null, 'tree', [
+      root(null, { path: '/a', name: 'a', tree: [file('/a/ok.md')] }),
+      root('无法读取目录「/b」：denied', { path: '/b', name: 'b' }),
+    ])
+    expect(html.match(/目录暂不可用/g)).toHaveLength(1)
+    expect(html.indexOf('目录暂不可用')).toBeGreaterThan(html.indexOf('工作区目录 b'))
+  })
+  it('disambiguates roots with the same name by their parent path', () => {
+    const html = sidebar(null, 'tree', [
+      root(null, { path: 'D:/projA/docs', name: 'docs' }),
+      root(null, { path: 'D:/projB/docs', name: 'docs' }),
+    ])
+    expect(html).toContain('D:/projA')
+    expect(html).toContain('D:/projB')
+  })
+  it('hides a collapsed root tree but keeps its header', () => {
+    const html = sidebar(null, 'tree', [root(null, { collapsed: true, tree: [file('/notes/hidden.md')] })])
+    expect(html).toContain('工作区目录 notes')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).not.toContain('hidden.md')
+  })
+  it('tells a loaded empty root apart from one still loading', () => {
+    expect(sidebar(null, 'tree', [root(null)])).toContain('没有 Markdown 文件')
+    expect(sidebar(null, 'tree', [root(null, { loaded: false })])).not.toContain('没有 Markdown 文件')
+  })
+  it('labels duplicate open file names by their distinguishable root', () => {
+    const html = renderToStaticMarkup(createElement(OpenFilesGroup, {
+      tabs: [
+        { ...tab, id: 'a', path: 'D:/projA/docs/guide.md', name: 'guide.md' },
+        { ...tab, id: 'b', path: 'D:/projB/docs/sub/guide.md', name: 'guide.md' },
+      ],
+      activeTabId: 'a', roots: ['D:/projA/docs', 'D:/projB/docs'], onCloseTab: noop, onSetActive: noop,
+    }))
+    expect(html).toContain('>projA/docs<')
+    expect(html).toContain('>projB/docs/sub<')
   })
 })
 

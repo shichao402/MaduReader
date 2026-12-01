@@ -41,7 +41,7 @@ describe('file settings and inactive group', () => {
     const reopen = vi.fn(), close = vi.fn()
     act(() => root.render(createElement(OpenFilesGroup, {
       label: '不活跃', inactive: true, tabs: [{ id: '/docs/a.md', path: '/docs/a.md', name: 'a.md' }], activeTabId: null,
-      workingDirectory: '/docs', onSetActive: reopen, onCloseTab: close,
+      roots: ['/docs'], onSetActive: reopen, onCloseTab: close,
     })))
     expect(host.textContent).toContain('仅保留路径，点击重新读取')
     const row = host.querySelector<HTMLElement>('[data-file-path]')!
@@ -53,7 +53,7 @@ describe('file settings and inactive group', () => {
     const reopen = vi.fn()
     act(() => root.render(createElement(OpenFilesGroup, {
       tabs: [{ id: '/a.md', path: '/a.md', name: 'a.md' }], activeTabId: null,
-      workingDirectory: '/', onSetActive: reopen, onCloseTab: () => {},
+      roots: ['/'], onSetActive: reopen, onCloseTab: () => {},
     })))
     const button = host.querySelector<HTMLButtonElement>('[title="关闭"]')!
     act(() => button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))

@@ -20,7 +20,6 @@ export interface FileNode {
 
 interface FileTreeProps {
   nodes: FileNode[]
-  workingDirectory?: string
   activePath: string | null
   onOpenFile: (path: string) => void
   onToggleNode: (path: string) => void

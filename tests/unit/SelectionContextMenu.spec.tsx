@@ -11,10 +11,10 @@ let writeText: ReturnType<typeof vi.fn>
 let contentRef: ReturnType<typeof createRef<HTMLDivElement>>
 let clipboardDescriptor: PropertyDescriptor | undefined
 
-function render(documentPath = PATH, workingDirectory = ROOT) {
+function render(documentPath = PATH, roots: string[] = [ROOT]) {
   act(() => root.render(createElement(
     SelectionContextMenu,
-    { documentPath, workingDirectory, contentRef },
+    { documentPath, roots, contentRef },
     createElement('div', { ref: contentRef },
       createElement('p', { 'data-source-line': '3', 'data-source-line-end': '5' }, '第一段跨三行'),
       createElement('p', { 'data-source-line': '8', 'data-source-line-end': '8' }, '第二段'),
@@ -89,12 +89,21 @@ describe('selection context menu', () => {
   })
 
   it('工作目录不匹配时保留绝对路径', async () => {
-    render(PATH, 'D:/other')
+    render(PATH, ['D:/other'])
     const paragraph = contentRef.current!.children[1]
     select(paragraph.firstChild!)
     open(paragraph)
     await act(async () => { action('复制引用（路径:行号）').click(); await Promise.resolve() })
     expect(writeText).toHaveBeenCalledWith('D:/workspace/MaduReader/docs/guide.md:8')
+  })
+
+  it('多根工作区里引用路径相对文件所属的根', async () => {
+    render(PATH, ['E:/notes', `${ROOT}/docs`, ROOT])
+    const paragraph = contentRef.current!.children[1]
+    select(paragraph.firstChild!)
+    open(paragraph)
+    await act(async () => { action('复制引用（路径:行号）').click(); await Promise.resolve() })
+    expect(writeText).toHaveBeenCalledWith('guide.md:8')
   })
 
   it('没有选区时保留系统默认右键菜单', () => {

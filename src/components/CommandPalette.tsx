@@ -9,6 +9,7 @@ import {
   Image as ImageIcon,
   Hash,
   FolderOpen,
+  FolderPlus,
   Download,
   Presentation,
   Settings,
@@ -96,7 +97,7 @@ export default function CommandPalette({
         label: f.name,
         hint: f.path,
         icon: fileIcon(f.name),
-        action: () => void openUserPaths([f.path], { updateWorkspace: false }),
+        action: () => void openUserPaths([f.path]),
       }))
 
     const headings = extractHeadings(tabStore.activeContent || '')
@@ -121,6 +122,13 @@ export default function CommandPalette({
         kbd: 'Ctrl O',
         icon: FolderOpen,
         action: () => window.dispatchEvent(new Event('trigger-open-file')),
+      },
+      {
+        id: 'cmd:add-directory',
+        section: '命令',
+        label: '添加目录到工作区…',
+        icon: FolderPlus,
+        action: () => window.dispatchEvent(new Event('trigger-open-directory')),
       },
       {
         id: 'cmd:find',

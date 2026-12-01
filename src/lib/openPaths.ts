@@ -19,7 +19,7 @@ export interface OpenErrorNotice {
 }
 
 export interface OpenPathsDependencies {
-  store: Pick<ReturnType<typeof getTabStore>, 'openFile' | 'setWorkingDirectory' | 'isVirtualWorkspace'>
+  store: Pick<ReturnType<typeof getTabStore>, 'openFile' | 'addWorkspaceRoot' | 'isVirtualWorkspace'>
   isDirectory: typeof isDirectory
   readDirectory: typeof allowAndReadDir
 }
@@ -39,10 +39,12 @@ export function joinDirectory(directory: string, name: string): string {
   return `${directory.replace(/[\\/]+$/, '')}${separator}${name}`
 }
 
-/** 每个路径都执行，单个失败不吞掉其余请求；不替用户重载已有正文快照。 */
+/**
+ * 每个路径都执行，单个失败不吞掉其余请求；不替用户重载已有正文快照。
+ * 目录加入工作区（不替换已有根目录）；文件只打开，工作区为空时 store 会把它所在目录作为第一个根。
+ */
 export async function openPaths(
   paths: string[],
-  options: { updateWorkspace?: boolean } = {},
   dependencies: OpenPathsDependencies = {
     store: getTabStore(), isDirectory, readDirectory: allowAndReadDir,
   },
@@ -57,15 +59,11 @@ export async function openPaths(
         const files = await dependencies.readDirectory(path)
         const markdown = files.filter((file) => !file.isDirectory && /\.(md|markdown)$/i.test(file.name))
         const first = markdown.find((file) => /^readme\.(md|markdown)$/i.test(file.name)) || markdown[0]
-        // 目录读取成功后才切换工作区；空目录也算成功打开。
-        store.setWorkingDirectory(path)
+        // 目录读取成功后才加入工作区；空目录也算成功打开。
+        store.addWorkspaceRoot(path)
         if (first) await store.openFile(joinDirectory(path, first.name))
       } else {
         await store.openFile(path)
-        if (options.updateWorkspace !== false) {
-          const parent = parentDirectory(path)
-          if (parent) store.setWorkingDirectory(parent)
-        }
       }
       outcomes.push({ path, error: null })
     } catch (error) {
@@ -92,8 +90,8 @@ export function reportOpenError(notice: OpenErrorNotice) {
 }
 
 /** 用户交互入口与外部请求共用 openPaths，失败统一显示而非成为未处理 Promise。 */
-export async function openUserPaths(paths: string[], options: { updateWorkspace?: boolean } = {}) {
-  const result = await openPaths(paths, options)
+export async function openUserPaths(paths: string[]) {
+  const result = await openPaths(paths)
   const notice = noticeForResult(result)
   if (notice) reportOpenError(notice)
   return result

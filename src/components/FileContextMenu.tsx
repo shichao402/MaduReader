@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Copy, FileText, FolderOpen, Link, Type } from 'lucide-react'
+import { Copy, FileText, FolderMinus, FolderOpen, Link, Type } from 'lucide-react'
 import { copyText } from '../lib/clipboard'
-import { toRelative } from './OpenFilesGroup'
+import { relativeToRoots } from '../lib/workspaceRoots'
 
 interface MenuTarget {
   path: string
   name: string
   isDir: boolean
+  isRoot: boolean
   x: number
   y: number
   trigger: HTMLElement
@@ -16,16 +17,20 @@ interface MenuTarget {
 interface FileContextMenuProps {
   children: ReactNode
   className?: string
-  workingDirectory: string
+  /** 工作区根目录，复制相对路径时相对文件所属的根 */
+  roots: readonly string[]
   onOpenFile: (path: string) => void
+  /** 右键根目录标题时提供「从工作区移除」 */
+  onRemoveRoot?: (path: string) => void
 }
 
 /** 一个侧栏共用一个菜单；复制目标取自右键行，不依赖当前打开的文件。 */
 export default function FileContextMenu({
   children,
   className,
-  workingDirectory,
+  roots,
   onOpenFile,
+  onRemoveRoot,
 }: FileContextMenuProps) {
   const [target, setTarget] = useState<MenuTarget | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -47,6 +52,7 @@ export default function FileContextMenu({
       path,
       name: item.dataset.fileName || path.split(/[\\/]/).pop() || path,
       isDir: item.dataset.fileIsDir === 'true',
+      isRoot: item.dataset.workspaceRoot === 'true',
       x: x ?? rect.left + 16,
       y: y ?? rect.bottom,
       trigger: item,
@@ -54,10 +60,11 @@ export default function FileContextMenu({
     return true
   }
 
+  const rootsKey = roots.join('\n')
   useEffect(() => {
     setTarget(null)
     setNotice(null)
-  }, [workingDirectory])
+  }, [rootsKey])
 
   useLayoutEffect(() => {
     const menu = menuRef.current
@@ -104,8 +111,9 @@ export default function FileContextMenu({
     }
   }
 
-  const relative = target ? toRelative(target.path, workingDirectory) : ''
-  const canCopyRelative = Boolean(workingDirectory && target && relative !== target.path.replace(/\\/g, '/'))
+  const located = target ? relativeToRoots(target.path, roots) : null
+  const relative = located?.relative ?? ''
+  const canCopyRelative = Boolean(located?.root)
 
   return (
     <div
@@ -167,6 +175,12 @@ export default function FileContextMenu({
             <div role="separator" className="file-context-menu-separator" />
             <button type="button" role="menuitem" onClick={() => { const path = target.path; close(true); onOpenFile(path) }}>
               <FileText size={15} />打开文件
+            </button>
+          </>}
+          {target.isRoot && onRemoveRoot && <>
+            <div role="separator" className="file-context-menu-separator" />
+            <button type="button" role="menuitem" onClick={() => { const path = target.path; close(); onRemoveRoot(path) }}>
+              <FolderMinus size={15} />从工作区移除
             </button>
           </>}
         </div>,

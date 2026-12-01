@@ -260,6 +260,7 @@ export default function ContentArea({
   // 注意：派发端（CommandPalette 等）统一 dispatch 到 window，这里必须在 window 上监听才能收到。
   useEffect(() => {
     const onOpenFile = () => void openFile()
+    const onOpenDirectory = () => void openDirectory()
     const onFind = () => findText()
     const onExport = () => setExportOpen(true)
     const onSlideshow = () => toggleSlideMode()
@@ -299,6 +300,7 @@ export default function ContentArea({
       }
     }
     window.addEventListener('trigger-open-file', onOpenFile)
+    window.addEventListener('trigger-open-directory', onOpenDirectory)
     window.addEventListener('trigger-find', onFind)
     window.addEventListener('trigger-export', onExport)
     window.addEventListener('trigger-slideshow', onSlideshow)
@@ -310,6 +312,7 @@ export default function ContentArea({
     document.addEventListener('scroll-to-heading', onScrollHeading)
     return () => {
       window.removeEventListener('trigger-open-file', onOpenFile)
+      window.removeEventListener('trigger-open-directory', onOpenDirectory)
       window.removeEventListener('trigger-find', onFind)
       window.removeEventListener('trigger-export', onExport)
       window.removeEventListener('trigger-slideshow', onSlideshow)
@@ -361,8 +364,9 @@ export default function ContentArea({
   async function openDirectory() {
     if (!isTauri) return
     const dialog = await import('@tauri-apps/plugin-dialog')
-    const path = await dialog.open({ directory: true, multiple: false })
-    if (path) await openUserPaths([path as string])
+    const picked = await dialog.open({ directory: true, multiple: true, title: '添加目录到工作区' })
+    const paths = (Array.isArray(picked) ? picked : picked ? [picked] : []).filter(Boolean)
+    if (paths.length) await openUserPaths(paths)
   }
 
   function toggleSlideMode() {
@@ -389,7 +393,7 @@ export default function ContentArea({
           <FolderOpen size={15} />
           打开
         </button>
-        <button className={toolBtn} onClick={openDirectory} title="打开目录">
+        <button className={toolBtn} onClick={openDirectory} title="添加目录到工作区（可多选，已有目录保留）">
           <Folder size={15} />
           目录
         </button>
@@ -499,7 +503,7 @@ export default function ContentArea({
         <SelectionContextMenu
           className="flex flex-1 min-h-0 min-w-0"
           documentPath={slideMode ? '' : rendered.path}
-          workingDirectory={tabStore.workingDirectory}
+          roots={tabStore.rootPaths}
           contentRef={contentRef}
         >
         <div ref={scrollRef} data-reading-path={rendered.path} style={{ overflowAnchor: 'none' }} className="reading-scroll overflow-auto p-8 px-12">

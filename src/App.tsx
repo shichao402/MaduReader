@@ -10,6 +10,7 @@ import { openPaths, openUserPaths, type OpenErrorNotice } from './lib/openPaths'
 import { createOpenRequestReceiver } from './lib/openRequestReceiver'
 import OpenErrorBanner from './components/OpenErrorBanner'
 import { readingProgress } from './lib/readingProgress'
+import { containingRoot } from './lib/workspaceRoots'
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
@@ -185,7 +186,7 @@ export default function App() {
               const { loadSession } = await import('./lib/session')
               const session = await loadSession()
               if (cancelled) return
-              if (session.openPaths.length || session.workingDirectory) {
+              if (session.openPaths.length || session.workingDirectory || session.workspaceRoots?.length) {
                 const restoreT0 = performance.now()
                 await tabStore.restoreSession(session)
                 void import('./lib/perfLog').then(({ perfLog }) =>
@@ -203,7 +204,7 @@ export default function App() {
             const { loadSession } = await import('./lib/session')
             const session = await loadSession()
             if (cancelled) return
-            if (session.openPaths.length > 0 || session.workingDirectory) {
+            if (session.openPaths.length > 0 || session.workingDirectory || session.workspaceRoots?.length) {
               await tabStore.restoreSession(session)
             }
           }
@@ -235,26 +236,36 @@ export default function App() {
     return () => { window.clearInterval(timer); window.removeEventListener('focus', cleanup); document.removeEventListener('visibilitychange', cleanup) }
   }, [])
 
-  // 所有目录入口、会话恢复共用同一监听生命周期；虚拟工作区不接触原生文件系统。
+  // 每个根目录一个递归监听，根目录增删时只启停变化的那几个；虚拟工作区不接触原生文件系统。
   // 目录树刷新后再核对已打开正文：当前阅读的文件只提示变更，不直接替换。
+  const rootSyncsRef = useRef(new Map<string, () => void>())
+  const rootsKey = tabStore.rootPaths.join('\n')
   useEffect(() => {
-    const root = tabStore.workingDirectory
-    if (!isTauri || !root || tabStore.isVirtualWorkspace) return
-    return startDirectorySync(root, async () => {
-      await tabStore.refreshFileTree()
-      await tabStore.syncOpenFileContents()
-    })
-  }, [tabStore, tabStore.workingDirectory, tabStore.isVirtualWorkspace])
+    const syncs = rootSyncsRef.current
+    const wanted = new Set(isTauri && rootsKey && !tabStore.isVirtualWorkspace ? rootsKey.split('\n') : [])
+    for (const [root, stop] of syncs) {
+      if (!wanted.has(root)) { stop(); syncs.delete(root) }
+    }
+    for (const root of wanted) {
+      if (syncs.has(root)) continue
+      syncs.set(root, startDirectorySync(root, async () => {
+        await getTabStore().refreshFileTree(root)
+        await getTabStore().syncOpenFileContents()
+      }))
+    }
+  }, [tabStore, rootsKey, tabStore.isVirtualWorkspace])
+  useEffect(() => () => {
+    rootSyncsRef.current.forEach((stop) => stop())
+    rootSyncsRef.current.clear()
+  }, [])
 
-  // 工作目录之外打开的文件（参数/文件关联/拖拽）收不到目录事件，逐个文件非递归监听。
+  // 工作区根目录之外打开的文件（参数/文件关联/拖拽）收不到目录事件，逐个文件非递归监听。
   const outsideFilesKey = (() => {
-    const root = tabStore.workingDirectory.replace(/\\/g, '/').replace(/\/+$/, '')
-    const rootKey = root.toLowerCase()
-    const prefix = rootKey ? `${rootKey}/` : ''
+    const roots = tabStore.rootPaths
     return tabStore.tabs
       .filter(tab => !tab.isUntitled && tab.path)
       .map(tab => tab.path.replace(/\\/g, '/'))
-      .filter(path => !prefix || !path.toLowerCase().startsWith(prefix))
+      .filter(path => containingRoot(path, roots) === null)
       .sort()
       .join('\n')
   })()
@@ -444,7 +455,7 @@ export default function App() {
         >
           <Sidebar
             view={sidebarView}
-            fileTree={tabStore.fileTree}
+            roots={tabStore.roots}
             tabs={tabStore.sortedTabs}
             inactiveFiles={tabStore.inactiveFiles}
             openFilesSort={settingsStore.settings.openFilesSort}
@@ -452,15 +463,17 @@ export default function App() {
             onCloseInactiveFile={path => tabStore.closeInactiveFile(path)}
             activeTabId={tabStore.activeTabId}
             activePath={tabStore.tabs.find((t) => t.id === tabStore.activeTabId)?.path ?? null}
-            workingDirectory={tabStore.workingDirectory}
-            directoryError={tabStore.directoryError}
             sidebarPosition={sidebarPosition}
             sidebarWidth={sidebarWidth}
             onSidebarWidthChange={setSidebarWidth}
-            onOpenFile={(path) => { void openUserPaths([path], { updateWorkspace: false }) }}
+            onOpenFile={(path) => { void openUserPaths([path]) }}
             onToggleNode={(path) => tabStore.toggleFileNode(path)}
             onCloseTab={(id) => tabStore.closeTab(id)}
             onSetActiveTab={(id) => tabStore.setActiveTab(id)}
+            onToggleRoot={(path) => tabStore.toggleRootCollapsed(path)}
+            onRefreshRoot={(path) => { void tabStore.refreshFileTree(path) }}
+            onRemoveRoot={(path) => tabStore.removeWorkspaceRoot(path)}
+            onAddRoot={isTauri ? () => window.dispatchEvent(new Event('trigger-open-directory')) : undefined}
           />
         </div>
       )}

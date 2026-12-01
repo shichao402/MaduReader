@@ -4,7 +4,10 @@ import { invoke } from '@tauri-apps/api/core'
 import { sanitizeActivity, sanitizeInactive, type FileActivity, type InactiveFile } from './fileActivity'
 
 export interface SessionData {
+  /** 主根目录；保留给旧版本读取 */
   workingDirectory: string
+  /** 工作区全部根目录（按添加顺序）；旧会话没有此字段时由 workingDirectory 迁移 */
+  workspaceRoots?: string[]
   openPaths: string[]
   activePath: string | null
   fileActivity?: FileActivity[]
@@ -13,18 +16,27 @@ export interface SessionData {
 
 const SESSION_FILE = 'session.json'
 const SESSION_STORAGE_KEY = 'madureader-session'
+const MAX_WORKSPACE_ROOTS = 64
 const inTauri = typeof window !== 'undefined' &&
   typeof (window as { __TAURI_INTERNALS__?: { invoke?: unknown } }).__TAURI_INTERNALS__?.invoke === 'function'
 
 export const EMPTY_SESSION: SessionData = { workingDirectory: '', openPaths: [], activePath: null }
 
+function isUsablePath(path: unknown): path is string {
+  return typeof path === 'string' && Boolean(path.trim()) && path.length <= 32768
+}
+
 export function sanitizeSession(data: unknown): SessionData {
   if (!data || typeof data !== 'object') return { ...EMPTY_SESSION }
   const raw = data as Partial<SessionData>
+  const workingDirectory = typeof raw.workingDirectory === 'string' ? raw.workingDirectory : ''
   return {
-    workingDirectory: typeof raw.workingDirectory === 'string' ? raw.workingDirectory : '',
+    workingDirectory,
+    workspaceRoots: Array.isArray(raw.workspaceRoots)
+      ? raw.workspaceRoots.filter(isUsablePath).slice(0, MAX_WORKSPACE_ROOTS)
+      : workingDirectory.trim() ? [workingDirectory] : [],
     openPaths: Array.isArray(raw.openPaths)
-      ? raw.openPaths.filter((path): path is string => typeof path === 'string' && Boolean(path.trim()) && path.length <= 32768)
+      ? raw.openPaths.filter(isUsablePath)
       : [],
     activePath: typeof raw.activePath === 'string' ? raw.activePath : null,
     fileActivity: Array.isArray(raw.fileActivity)
