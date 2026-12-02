@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { createElement } from 'react'
+import { describe, expect, it, vi } from 'vitest'
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import OpenFilesGroup, { toRelative, type Tab } from '../../src/components/OpenFilesGroup'
 import Sidebar, { type WorkspaceRootView } from '../../src/components/Sidebar'
@@ -62,6 +63,40 @@ describe('directory sync UI', () => {
 
 describe('multi-root workspace sidebar', () => {
   const file = (path: string) => ({ name: path.split('/').pop()!, path, isDir: false, children: [], expanded: false })
+  it('passes the displayed root for clicks and Enter on duplicate directory paths', () => {
+    const child = () => ({ name: 'sub', path: '/notes/inner/sub', isDir: true, children: [file('/notes/inner/sub/x.md')], expanded: true })
+    const roots = [
+      root(null, { path: '/notes/inner', name: 'inner', tree: [child()] }),
+      root(null, { tree: [{ name: 'inner', path: '/notes/inner', isDir: true, children: [child()], expanded: true }] }),
+    ]
+    const host = document.createElement('div')
+    document.body.append(host)
+    const renderer = createRoot(host)
+    const onToggleNode = vi.fn()
+    const onOpenFile = vi.fn()
+    try {
+      act(() => renderer.render(createElement(Sidebar, {
+        view: 'tree', roots, tabs: [], activeTabId: null, activePath: null,
+        sidebarPosition: 'left', sidebarWidth: 280, onSidebarWidthChange: noop,
+        onOpenFile, onToggleNode, onCloseTab: noop, onSetActiveTab: noop,
+      })))
+      const nodes = host.querySelectorAll<HTMLElement>('[data-file-path="/notes/inner/sub"]')
+      expect(nodes).toHaveLength(2)
+      act(() => nodes[0].click())
+      act(() => nodes[1].click())
+      act(() => nodes[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+      expect(onToggleNode.mock.calls).toEqual([
+        ['/notes/inner/sub', '/notes/inner'],
+        ['/notes/inner/sub', '/notes'],
+        ['/notes/inner/sub', '/notes'],
+      ])
+      act(() => host.querySelector<HTMLElement>('[data-file-path="/notes/inner/sub/x.md"]')!.click())
+      expect(onOpenFile).toHaveBeenCalledWith('/notes/inner/sub/x.md')
+    } finally {
+      act(() => renderer.unmount())
+      host.remove()
+    }
+  })
   it('renders every root as its own section with its own tree', () => {
     const html = sidebar(null, 'tree', [
       root(null, { path: 'D:/work/specs', name: 'specs', tree: [file('D:/work/specs/a.md')] }),

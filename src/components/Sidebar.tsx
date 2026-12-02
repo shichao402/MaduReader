@@ -56,7 +56,7 @@ interface SidebarProps {
   sidebarWidth: number
   onSidebarWidthChange: (width: number) => void
   onOpenFile: (path: string) => void
-  onToggleNode: (path: string) => void
+  onToggleNode: (path: string, rootPath: string) => void
   onCloseTab: (id: string) => void
   onSetActiveTab: (id: string) => void
   onToggleRoot?: (path: string) => void
@@ -365,7 +365,7 @@ export default function Sidebar({
                 hint={hints.get(root.path) ?? ''}
                 activePath={activePath}
                 onOpenFile={onOpenFile}
-                onToggleNode={onToggleNode}
+                onToggleNode={(path) => onToggleNode(path, root.path)}
                 onToggle={onToggleRoot && (() => onToggleRoot(root.path))}
                 onRefresh={onRefreshRoot && (() => onRefreshRoot(root.path))}
                 onRemove={onRemoveRoot && (() => onRemoveRoot(root.path))}

@@ -467,7 +467,7 @@ export default function App() {
             sidebarWidth={sidebarWidth}
             onSidebarWidthChange={setSidebarWidth}
             onOpenFile={(path) => { void openUserPaths([path]) }}
-            onToggleNode={(path) => tabStore.toggleFileNode(path)}
+            onToggleNode={(path, rootPath) => tabStore.toggleFileNode(path, rootPath)}
             onCloseTab={(id) => tabStore.closeTab(id)}
             onSetActiveTab={(id) => tabStore.setActiveTab(id)}
             onToggleRoot={(path) => tabStore.toggleRootCollapsed(path)}

@@ -188,6 +188,60 @@ describe('multi-root workspace store', () => {
     expect(mocks.exists).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['/a/inner', '/a'],
+    ['/a', '/a/inner'],
+  ])('toggles only the clicked root tree with nested roots ordered %s, %s', async (first, second) => {
+    listing.set('/a', [dir('inner'), dir('other')])
+    listing.set('/a/inner', [dir('sub')])
+    listing.set('/a/inner/sub', [file('x.md')])
+    listing.set('/a/other', [file('y.md')])
+    tabStore.addWorkspaceRoot(first)
+    tabStore.addWorkspaceRoot(second)
+    await settle()
+    const outer = tabStore.roots.find(root => root.path === '/a')!
+    const inner = tabStore.roots.find(root => root.path === '/a/inner')!
+    const outerSub = outer.tree.find(node => node.path === '/a/inner')!.children[0]
+    const innerSub = inner.tree[0]
+    tabStore.toggleRootCollapsed('/a/inner')
+
+    tabStore.toggleFileNode('/a/inner/sub', '/a')
+    expect(outerSub.expanded).toBe(true)
+    expect(innerSub.expanded).toBe(false)
+    expect(inner.collapsed).toBe(true)
+    await settle()
+    expect(outer.tree.find(node => node.path === '/a/inner')!.children[0].expanded).toBe(true)
+    expect(inner.tree[0].expanded).toBe(false)
+
+    tabStore.toggleFileNode('/a/inner/sub', '/a/inner')
+    tabStore.toggleFileNode('/a/inner/sub', '/a')
+    expect(outer.tree.find(node => node.path === '/a/inner')!.children[0].expanded).toBe(false)
+    expect(inner.tree[0].expanded).toBe(true)
+  })
+
+  it('does not fall back to another tree when the specified root or node is missing', async () => {
+    listing.set('/a', [dir('sub')])
+    listing.set('/a/sub', [file('x.md')])
+    listing.set('/b', [file('y.md')])
+    tabStore.addWorkspaceRoot('/a')
+    tabStore.addWorkspaceRoot('/b')
+    await settle()
+    const version = tabStore.version
+    tabStore.toggleFileNode('/a/sub', '/removed')
+    tabStore.toggleFileNode('/a/sub', '/b')
+    expect(tabStore.findNode('/a/sub')?.expanded).toBe(false)
+    expect(tabStore.version).toBe(version)
+  })
+
+  it('normalizes Windows root paths for scoped toggles', async () => {
+    listing.set('D:/Docs', [dir('sub')])
+    listing.set('D:/Docs/sub', [file('x.md')])
+    tabStore.addWorkspaceRoot('D:/Docs')
+    await settle()
+    tabStore.toggleFileNode('D:\\Docs\\sub', 'd:\\docs\\')
+    expect(tabStore.findNode('D:/Docs/sub')?.expanded).toBe(true)
+  })
+
   it('a virtual workspace is replaced by a real root rather than mixed with it', async () => {
     await tabStore.setVirtualWorkspace('web-demo', [{ path: 'web-demo/a.md', content: '# demo' }])
     tabStore.addWorkspaceRoot('/real')

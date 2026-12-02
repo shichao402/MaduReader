@@ -914,8 +914,10 @@ class TabStore {
     if (firstFile) await this.openFile(firstFile.path)
   }
 
-  toggleFileNode(nodePath: string): void {
-    const node = findNodeInTree(this.fileTree, normalizePath(nodePath))
+  /** 侧栏传入点击所在的根，避免嵌套根里的重复路径命中另一份树；不传根时兼容旧调用。 */
+  toggleFileNode(nodePath: string, rootPath?: string): void {
+    const tree = rootPath === undefined ? this.fileTree : this.findRoot(rootPath)?.tree ?? []
+    const node = findNodeInTree(tree, normalizePath(nodePath))
     if (node) {
       node.expanded = !node.expanded
       this.emit()
