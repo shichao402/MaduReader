@@ -286,6 +286,11 @@ class TabStore {
     return this._isVirtualWorkspace
   }
 
+  /** 浏览器预览用：该路径是否属于虚拟工作区内的文件，避免去探测原生文件系统。 */
+  hasVirtualFile(path: string): boolean {
+    return this._virtualFiles.has(normalizePath(path))
+  }
+
   /** 各根目录读取错误的汇总，没有错误时为 null。 */
   get directoryError(): string | null {
     const errors = this._roots.map((root) => root.error).filter((error): error is string => Boolean(error))

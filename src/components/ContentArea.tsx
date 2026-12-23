@@ -14,9 +14,10 @@ import ExternalChangeBanner from './ExternalChangeBanner'
 import SelectionContextMenu from './SelectionContextMenu'
 import UpdateReadyButton from './UpdateReadyButton'
 import { cn } from '../lib/utils'
-import { openUserPaths } from '../lib/openPaths'
 import { attachReadingColumn, type ReadingColumnController } from '../lib/readingColumn'
 import { useReadingPosition } from '../hooks/useReadingPosition'
+import OpenPathDialog from './OpenPathDialog'
+import type { OpenHistoryKind } from '../lib/openHistory'
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
@@ -67,6 +68,7 @@ export default function ContentArea({
   const [slideMode, setSlideMode] = useState(false)
   const [currentSlide, setCurrentSlide] = useState(0)
   const [exportOpen, setExportOpen] = useState(false)
+  const [openPathKind, setOpenPathKind] = useState<OpenHistoryKind | null>(null)
   const [isEmpty, setIsEmpty] = useState(true)
   const [mediaView, setMediaView] = useState<MediaPayload | null>(null)
   const selectedMediaIndex = useRef<number | null>(null)
@@ -259,8 +261,8 @@ export default function ContentArea({
   // 命令面板事件总线：open file / find / export / slideshow / scroll-to-heading
   // 注意：派发端（CommandPalette 等）统一 dispatch 到 window，这里必须在 window 上监听才能收到。
   useEffect(() => {
-    const onOpenFile = () => void openFile()
-    const onOpenDirectory = () => void openDirectory()
+    const onOpenFile = () => setOpenPathKind('file')
+    const onOpenDirectory = () => setOpenPathKind('directory')
     const onFind = () => findText()
     const onExport = () => setExportOpen(true)
     const onSlideshow = () => toggleSlideMode()
@@ -334,41 +336,6 @@ export default function ContentArea({
     initCodeCopy()
   }, [])
 
-  async function openFile() {
-    const tabStore = getTabStore()
-    if (!isTauri) {
-      const input = document.createElement('input')
-      input.type = 'file'
-      input.accept = '.md,.markdown,text/markdown,text/plain'
-      input.onchange = async () => {
-        const file = input.files?.[0]
-        if (!file) return
-        const content = await file.text()
-        await tabStore.setVirtualWorkspace('browser-files', [
-          { path: `browser-files/${file.name}`, content },
-        ])
-      }
-      input.click()
-      return
-    }
-    const dialog = await import('@tauri-apps/plugin-dialog')
-    const path = await dialog.open({
-      filters: [{ name: 'Markdown', extensions: ['md', 'markdown'] }],
-      multiple: false,
-    })
-    if (path) {
-      await openUserPaths([path as string])
-    }
-  }
-
-  async function openDirectory() {
-    if (!isTauri) return
-    const dialog = await import('@tauri-apps/plugin-dialog')
-    const picked = await dialog.open({ directory: true, multiple: true, title: '添加目录到工作区' })
-    const paths = (Array.isArray(picked) ? picked : picked ? [picked] : []).filter(Boolean)
-    if (paths.length) await openUserPaths(paths)
-  }
-
   function toggleSlideMode() {
     if (!hasSlides) return
     setSlideMode((v) => !v)
@@ -389,11 +356,11 @@ export default function ContentArea({
           <Command size={15} />
         </button>
         <div className="w-px h-5 bg-[color:var(--color-border-base)] mx-1" />
-        <button className={toolBtn} onClick={openFile} title="打开文件 (Ctrl+O)" data-kbd="Ctrl O">
+        <button className={toolBtn} onClick={() => setOpenPathKind('file')} title="打开文件 (Ctrl+O)" data-kbd="Ctrl O">
           <FolderOpen size={15} />
           打开
         </button>
-        <button className={toolBtn} onClick={openDirectory} title="添加目录到工作区（可多选，已有目录保留）">
+        <button className={toolBtn} onClick={() => setOpenPathKind('directory')} title="添加目录到工作区（可多选，已有目录保留）">
           <Folder size={15} />
           目录
         </button>
@@ -479,14 +446,14 @@ export default function ContentArea({
           <div className="flex items-center gap-3">
             <button
               className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[color:var(--color-accent)] hover:bg-[color:var(--color-accent-hover)] text-white text-sm font-medium shadow-md transition-colors"
-              onClick={openFile}
+              onClick={() => setOpenPathKind('file')}
             >
               <FolderOpen size={16} />
               打开文件
             </button>
             <button
               className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[color:var(--color-bg-secondary)] hover:bg-[color:var(--color-bg-hover)] border border-[color:var(--color-border-base)] text-[color:var(--color-text-primary)] text-sm font-medium transition-colors"
-              onClick={openDirectory}
+              onClick={() => setOpenPathKind('directory')}
             >
               <Folder size={16} />
               打开目录
@@ -619,6 +586,11 @@ export default function ContentArea({
       {mediaView && <MediaLightbox payload={mediaView} onClose={() => setMediaView(null)} />}
 
       <ExportDialog open={exportOpen} onOpenChange={setExportOpen} renderedHtml={renderedContent} />
+      <OpenPathDialog
+        open={openPathKind !== null}
+        onOpenChange={(next) => { if (!next) setOpenPathKind(null) }}
+        kind={openPathKind ?? 'file'}
+      />
     </div>
   )
 }
